@@ -1,0 +1,12 @@
+{
+  "name": "oa-group-collab-playbook",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AI-Native OA group collaboration playbook and offline workbench.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/test-suite.mjs",
+    "test:e2e": "node tests/headless-e2e.mjs",
+    "test:all": "node --test tests/test-suite.mjs && node tests/headless-e2e.mjs"
+  }
+}
