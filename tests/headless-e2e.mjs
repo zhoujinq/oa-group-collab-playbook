@@ -294,6 +294,7 @@ async function run() {
     })()`);
     assert.equal(injected.anchors, 0);
     assert.ok(!/<\s*a\b/i.test(injected.preview));
+    assert.ok(!/<\s*details\b/i.test(injected.preview));
     assert.ok(!/javascript\s*:/i.test(injected.preview));
 
     // 4c. Wide desktop viewport (1440x900)

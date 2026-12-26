@@ -356,3 +356,56 @@ test("Security: URL schemes split by tab/LF/CR are neutralized", () => {
   assert.equal(Engine.sanitizeText("[x](java\tscript:alert(1))"), "[x]([blocked-scheme]:alert(1))");
   assert.equal(Engine.sanitizeText("metadata: keep"), "metadata: keep");
 });
+
+test("Security: bare tags with trailing whitespace and slash-space before > are defanged", () => {
+  for (const tag of [
+    "<div ",
+    "<a ",
+    "<img ",
+    "<div\t",
+    "<div \n",
+    "</div ",
+    "<img/ >",
+    "<div/ >",
+    "<div/\t>",
+    "<div / >",
+    "<img/",
+    "<plaintext"
+  ]) {
+    assert.equal(Engine.sanitizeText(tag), "[html-tag-removed]", `must defang ${JSON.stringify(tag)}`);
+  }
+  // Unclosed tags that carry an attribute assignment are still removed
+  assert.equal(Engine.sanitizeText("<img src=x"), "[html-tag-removed]");
+  assert.equal(Engine.sanitizeText("<svg/onload=alert(1)"), "[html-tag-removed]");
+  assert.equal(Engine.sanitizeText("<div onclick=alert(1)"), "[html-tag-removed]");
+  assert.equal(Engine.sanitizeText("<a href=javascript:1"), "[html-tag-removed]");
+});
+
+test("Security: unclosed known tags do not eat ordinary comparison prose", () => {
+  for (const text of [
+    "if a<b then",
+    "when x<p do y",
+    "x<i think",
+    "<YYYY-MM-DD HH:MM (UTC+8)>",
+    "x<y && y>z",
+    "x<b && b>z",
+    "a < b",
+    "<3",
+    "<负责人>"
+  ]) {
+    assert.equal(Engine.sanitizeText(text), text, `must preserve ${JSON.stringify(text)}`);
+  }
+});
+
+test("Security: tag defanging stays linear on long unclosed tails", () => {
+  const inputs = [
+    "<div " + "a".repeat(50000),
+    "<a " + "x=1 ".repeat(10000)
+  ];
+  for (const text of inputs) {
+    const start = performance.now();
+    Engine.sanitizeText(text, 200000);
+    const elapsed = performance.now() - start;
+    assert.ok(elapsed < 10, `defang took ${elapsed.toFixed(2)}ms for ${text.length} chars`);
+  }
+});

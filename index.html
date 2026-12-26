@@ -908,7 +908,12 @@
         str = str.replace(/<\s*\/?\s*script\b[^>]*>?/gi, "[script-removed]");
         str = str.replace(/<!--[\s\S]*?(?:-->|$)/g, "[html-tag-removed]");
         var htmlTagName = "(?:a|abbr|address|area|article|aside|audio|b|base|bdi|bdo|blockquote|body|br|button|canvas|caption|cite|code|col|colgroup|data|datalist|dd|del|details|dfn|dialog|div|dl|dt|em|embed|fieldset|figcaption|figure|footer|form|h1|h2|h3|h4|h5|h6|head|header|hgroup|hr|html|i|iframe|img|input|ins|kbd|label|legend|li|link|main|map|mark|menu|meta|meter|nav|noscript|object|ol|optgroup|option|output|p|param|picture|pre|progress|q|rp|rt|ruby|s|samp|script|search|section|select|slot|small|source|span|strong|style|sub|summary|sup|table|tbody|td|template|textarea|tfoot|th|thead|time|title|tr|track|u|ul|var|video|wbr|acronym|applet|basefont|bgsound|big|blink|center|content|dir|font|frame|frameset|image|isindex|keygen|listing|marquee|menuitem|multicol|nobr|noembed|noframes|plaintext|portal|rb|rtc|shadow|spacer|strike|tt|xmp|svg|animate|animatemotion|animatetransform|set|foreignobject|use|math|maction|menclose|merror|mfenced|mfrac|mi|mmultiscripts|mn|mo|mover|mpadded|mphantom|mroot|mrow|ms|mspace|msqrt|mstyle|msub|msubsup|msup|mtable|mtd|mtext|mtr|munder|munderover|semantics|annotation|xml|xss)";
-        var htmlTagTail = "(?:\\s*\\/?>|[\\s\\/]+[a-z_:@][^>]*>|(?:[\\t /]+[a-z_:@][^\\n>]*)?(?=$|\\n))";
+        // Known-tag tail, three cases:
+        // A closed tag: ">", optional slash/space before ">", or attributes then ">" (attributes may span newlines)
+        // B bare/unclosed tag followed only by whitespace or slashes up to end of line or input
+        // C unclosed tag whose attributes include an assignment "=", stopping at newline or ">"
+        // Prose such as "if a<b then" has neither ">" nor "=", so it is left unchanged.
+        var htmlTagTail = "(?:[\\s/]*>|(?:\\s+|/)(?:[a-zA-Z_:@][^>]*)?>|[\\s/]*(?=$|\\n)|(?:\\s+|/)(?:[a-zA-Z_:@][^\\n>=]*=[^\\n>]*))";
         str = str.replace(new RegExp("<\\/?" + htmlTagName + "(?![a-z0-9:-])" + htmlTagTail, "gi"), "[html-tag-removed]");
         // Neutralize executable URL schemes that markdown renderers may turn into links
         str = str.replace(/\b(?:j[\t\r\n]*a[\t\r\n]*v[\t\r\n]*a[\t\r\n]*s[\t\r\n]*c[\t\r\n]*r[\t\r\n]*i[\t\r\n]*p[\t\r\n]*t|v[\t\r\n]*b[\t\r\n]*s[\t\r\n]*c[\t\r\n]*r[\t\r\n]*i[\t\r\n]*p[\t\r\n]*t|d[\t\r\n]*a[\t\r\n]*t[\t\r\n]*a)[\t\r\n\s]*:/gi, "[blocked-scheme]:");
