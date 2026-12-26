@@ -397,6 +397,28 @@ test("Security: unclosed known tags do not eat ordinary comparison prose", () =>
   }
 });
 
+test("Security: mixed slash and whitespace separators before attributes are defanged", () => {
+  const cases = [
+    "<svg / onload=alert(1)>",
+    "<svg/ onload=alert(1)>",
+    "<svg /onload=alert(1)>",
+    "<img/ src=x onerror=alert(1)>",
+    "<a / href=javascript:alert(1)>",
+    "<div//onclick=alert(1)>",
+    "<img/ src=x",
+    "<svg / onload=alert(1)",
+    "<div/\nopen>",
+    "<div\n/open>",
+  ];
+  for (const payload of cases) {
+    assert.equal(
+      Engine.sanitizeText(payload),
+      "[html-tag-removed]",
+      `Expected defanged tag for ${JSON.stringify(payload)}`
+    );
+  }
+});
+
 test("Security: tag defanging stays linear on long unclosed tails", () => {
   const inputs = [
     "<div " + "a".repeat(50000),

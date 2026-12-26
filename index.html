@@ -913,7 +913,7 @@
         // B bare/unclosed tag followed only by whitespace or slashes up to end of line or input
         // C unclosed tag whose attributes include an assignment "=", stopping at newline or ">"
         // Prose such as "if a<b then" has neither ">" nor "=", so it is left unchanged.
-        var htmlTagTail = "(?:[\\s/]*>|(?:\\s+|/)(?:[a-zA-Z_:@][^>]*)?>|[\\s/]*(?=$|\\n)|(?:\\s+|/)(?:[a-zA-Z_:@][^\\n>=]*=[^\\n>]*))";
+        var htmlTagTail = "(?:[\\s/]*>|[\\s/]+(?:[a-zA-Z_:@][^>]*)?>|[\\s/]*(?=$|\\n)|[\\s/]+(?:[a-zA-Z_:@][^\\n>=]*=[^\\n>]*))";
         str = str.replace(new RegExp("<\\/?" + htmlTagName + "(?![a-z0-9:-])" + htmlTagTail, "gi"), "[html-tag-removed]");
         // Neutralize executable URL schemes that markdown renderers may turn into links
         str = str.replace(/\b(?:j[\t\r\n]*a[\t\r\n]*v[\t\r\n]*a[\t\r\n]*s[\t\r\n]*c[\t\r\n]*r[\t\r\n]*i[\t\r\n]*p[\t\r\n]*t|v[\t\r\n]*b[\t\r\n]*s[\t\r\n]*c[\t\r\n]*r[\t\r\n]*i[\t\r\n]*p[\t\r\n]*t|d[\t\r\n]*a[\t\r\n]*t[\t\r\n]*a)[\t\r\n\s]*:/gi, "[blocked-scheme]:");
