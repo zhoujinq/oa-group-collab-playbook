@@ -400,6 +400,14 @@
       resize: vertical;
     }
 
+    button:focus-visible,
+    .tab-btn:focus-visible,
+    .preview-card:focus-visible,
+    .symptom-item:focus-within {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
     .field input:focus,
     .field select:focus,
     .field textarea:focus {
@@ -592,10 +600,10 @@
       </div>
 
       <div class="tabs" role="tablist" aria-label="卡片类型">
-        <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-card="charter">1. 建群公约卡</button>
-        <button type="button" class="tab-btn" role="tab" aria-selected="false" data-card="handoff">2. 跨人/跨 Agent 交接卡</button>
-        <button type="button" class="tab-btn" role="tab" aria-selected="false" data-card="decision">3. 结论沉淀卡</button>
-        <button type="button" class="tab-btn" role="tab" aria-selected="false" data-card="escalation">4. 升级与止损卡</button>
+        <button type="button" class="tab-btn active" role="tab" id="tab-charter" aria-controls="card-panel" aria-selected="true" tabindex="0" data-card="charter">1. 建群公约卡</button>
+        <button type="button" class="tab-btn" role="tab" id="tab-handoff" aria-controls="card-panel" aria-selected="false" tabindex="-1" data-card="handoff">2. 跨人/跨 Agent 交接卡</button>
+        <button type="button" class="tab-btn" role="tab" id="tab-decision" aria-controls="card-panel" aria-selected="false" tabindex="-1" data-card="decision">3. 结论沉淀卡</button>
+        <button type="button" class="tab-btn" role="tab" id="tab-escalation" aria-controls="card-panel" aria-selected="false" tabindex="-1" data-card="escalation">4. 升级与止损卡</button>
       </div>
 
       <div class="gen-grid">
@@ -685,7 +693,7 @@
         </form>
 
         <div>
-          <div class="preview-card">
+          <div class="preview-card" id="card-panel" role="tabpanel" aria-labelledby="tab-charter" tabindex="0">
             <div class="preview-bar">
               <span id="preview-meta">飞书 · 建群公约卡</span>
               <div class="btn-group">
@@ -832,20 +840,83 @@
         escalation: "升级与止损卡"
       };
 
-      function sanitizeText(value, maxLen) {
+      function hasOwn(obj, key) {
+        return typeof key === "string" && Object.prototype.hasOwnProperty.call(obj, key);
+      }
+
+      function coerceText(value) {
         if (value === null || value === undefined) return "";
+        const t = typeof value;
+        if (t === "string") return value;
+        if (t === "number") return Number.isFinite(value) ? String(value) : "";
+        if (t === "boolean" || t === "bigint") return String(value);
+        if (t === "object") {
+          try {
+            if (Array.isArray(value)) {
+              return value.map(coerceText).filter(Boolean).join(", ");
+            }
+            const tag = Object.prototype.toString.call(value);
+            if (tag === "[object Object]") {
+              if (Object.prototype.hasOwnProperty.call(value, "toString")) {
+                const s = value.toString();
+                return typeof s === "string" ? s : "";
+              }
+              const proto = Object.getPrototypeOf(value);
+              const ts = proto && proto.toString;
+              const inheritedNative = typeof ts === "function" && ts.name === "toString" && /\[native code\]/.test(Function.prototype.toString.call(ts));
+              if (!proto || inheritedNative) return "";
+            }
+            if (typeof value.toString === "function") {
+              const s = value.toString();
+              return typeof s === "string" && s !== "[object Object]" ? s : "";
+            }
+            return "";
+          } catch (err) {
+            return "";
+          }
+          return "";
+        }
+        return "";
+      }
+
+      function coerceBoolean(value) {
+        if (value === true || value === 1) return true;
+        if (typeof value === "string") {
+          const s = value.trim().toLowerCase();
+          return s === "true" || s === "1" || s === "yes" || s === "on";
+        }
+        return false;
+      }
+
+      function sliceSafe(str, limit) {
+        if (str.length <= limit) return str;
+        let end = limit;
+        const code = str.charCodeAt(end - 1);
+        if (code >= 0xD800 && code <= 0xDBFF) end -= 1;
+        return str.slice(0, end);
+      }
+
+      function sanitizeText(value, maxLen) {
         const limit = typeof maxLen === "number" && maxLen > 0 ? maxLen : 1000;
-        let str = String(value);
-        // Strip ASCII control characters except \n and \t
-        str = str.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "");
-        // Normalize CRLF -> LF
-        str = str.replace(/\r\n?/g, "\n");
-        // Defang raw HTML tags so copied text / previews never carry active script tags
-        str = str.replace(/<\s*\/?\s*script\b[^>]*>/gi, "[script-removed]");
-        str = str.replace(/<\s*\/?\s*(iframe|object|embed|svg|img)\b[^>]*>/gi, "[html-tag-removed]");
+        let str = coerceText(value);
+        // Strip ASCII control characters except \n and \t, plus C1 controls
+        str = str.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, "");
+        // Normalize CRLF and Unicode line/paragraph separators -> LF
+        str = str.replace(/\r\n?/g, "\n").replace(/[\u2028\u2029]/g, "\n");
+        // Strip bidi overrides and invisible format chars that can spoof mentions (keep ZWJ for emoji)
+        str = str.replace(/[\u061C\u200B\u200E\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g, "");
+        // Defang HTML tags, including unclosed tags. Keep plain comparisons such as "a < b".
+        str = str.replace(/<\s*\/?\s*script\b[^>]*>?/gi, "[script-removed]");
+        str = str.replace(/<!--[\s\S]*?(?:-->|$)/g, "[html-tag-removed]");
+        str = str.replace(/<\s*\/?\s*(?:iframe|object|embed|svg|img|a|details|video|audio|math|style|link|meta|base|form|input|textarea|button|body|html|marquee|template|picture|source|frame|frameset|applet)\b[^>\n]*>?/gi, "[html-tag-removed]");
+        str = str.replace(/<\/?[a-zA-Z][a-zA-Z0-9:-]*(?:\s[^>]*)?>/g, "[html-tag-removed]");
+        // Neutralize executable URL schemes that markdown renderers may turn into links
+        str = str.replace(/\b(?:javascript|vbscript|data)\s*:/gi, "[blocked-scheme]:");
+        // Escape fence-length backtick runs so exported cards cannot open a code fence
+        str = str.replace(/`{3,}/g, function (run) { return run.split("").join("\\").replace(/^/, "\\"); });
         str = str.trim();
         if (str.length > limit) {
-          str = str.slice(0, limit);
+          str = sliceSafe(str, limit);
         }
         return str;
       }
@@ -856,7 +927,7 @@
       }
 
       function formatMention(name, platformKey) {
-        const platform = PLATFORMS[platformKey] || PLATFORMS.feishu;
+        const platform = hasOwn(PLATFORMS, platformKey) ? PLATFORMS[platformKey] : PLATFORMS.feishu;
         const cleaned = sanitizeLine(name, "", 80);
         if (!cleaned) return platform.mentionPrefix + "<待指定唯一主责人>";
         if (cleaned.startsWith("@")) return cleaned;
@@ -928,8 +999,8 @@
 
       function generateCard(rawInput) {
         const input = rawInput && typeof rawInput === "object" ? rawInput : {};
-        const cardType = CARD_LABELS[input.cardType] ? input.cardType : "charter";
-        const platformKey = PLATFORMS[input.platform] ? input.platform : "feishu";
+        const cardType = hasOwn(CARD_LABELS, input.cardType) ? input.cardType : "charter";
+        const platformKey = hasOwn(PLATFORMS, input.platform) ? input.platform : "feishu";
         const platform = PLATFORMS[platformKey];
 
         const projectName = sanitizeLine(input.projectName, "<项目/专项名称>", 120);
@@ -937,7 +1008,7 @@
         const deadline = sanitizeLine(input.deadline, "<YYYY-MM-DD HH:MM (UTC+8)>", 80);
         const goal = sanitizeLine(input.goal, "<一句话说清本群/本任务的核心目标与边界>", 300);
         const ssot = sanitizeLine(input.ssot, "<唯一事实源文档/仓库链接>", 300);
-        const hasAgent = Boolean(input.hasAgent);
+        const hasAgent = coerceBoolean(input.hasAgent);
         const agentName = sanitizeLine(input.agentName, "@CollabBot（仅响应显式 @点名）", 120);
 
         const lines = [];
@@ -1047,7 +1118,7 @@
           platformKey: platformKey,
           platformLabel: platform.label,
           markdown: lines.join("\n"),
-          filename: "oa-" + cardType + "-" + (projectName.replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32) || "card") + ".md"
+          filename: "oa-" + cardType + "-" + (sliceSafe(projectName.replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]+/g, "-").replace(/^-+|-+$/g, ""), 32).replace(/^-+|-+$/g, "") || "card") + ".md"
         };
       }
 
@@ -1143,7 +1214,7 @@
           actionsEl.appendChild(li);
         });
 
-        const recLabel = Engine.CARD_LABELS[lastDiagnosis.recommendedCard] || "建群公约卡";
+        const recLabel = Object.prototype.hasOwnProperty.call(Engine.CARD_LABELS, lastDiagnosis.recommendedCard) ? Engine.CARD_LABELS[lastDiagnosis.recommendedCard] : "建群公约卡";
         applyRecBtn.textContent = "一键生成推荐的「" + recLabel + "」→";
       }
 
@@ -1180,12 +1251,15 @@
       });
 
       function selectCardType(type) {
-        currentCardType = Engine.CARD_LABELS[type] ? type : "charter";
+        currentCardType = typeof type === "string" && Object.prototype.hasOwnProperty.call(Engine.CARD_LABELS, type) ? type : "charter";
         tabBtns.forEach(function (btn) {
           const active = btn.getAttribute("data-card") === currentCardType;
           btn.classList.toggle("active", active);
           btn.setAttribute("aria-selected", active ? "true" : "false");
+          btn.tabIndex = active ? 0 : -1;
         });
+        const panel = document.getElementById("card-panel");
+        if (panel) panel.setAttribute("aria-labelledby", "tab-" + currentCardType);
         extraFields.forEach(function (el) {
           const show = el.classList.contains("extra-" + currentCardType);
           el.classList.toggle("hidden", !show);
@@ -1198,6 +1272,24 @@
           selectCardType(btn.getAttribute("data-card"));
         });
       });
+
+      const tabList = document.querySelector('.tabs[role="tablist"]');
+      if (tabList) {
+        tabList.addEventListener("keydown", function (evt) {
+          const keys = ["ArrowRight", "ArrowLeft", "Home", "End"];
+          if (keys.indexOf(evt.key) === -1) return;
+          const currentIndex = tabBtns.findIndex(function (btn) { return btn.getAttribute("data-card") === currentCardType; });
+          if (currentIndex < 0) return;
+          let nextIndex = currentIndex;
+          if (evt.key === "ArrowRight") nextIndex = (currentIndex + 1) % tabBtns.length;
+          else if (evt.key === "ArrowLeft") nextIndex = (currentIndex - 1 + tabBtns.length) % tabBtns.length;
+          else if (evt.key === "Home") nextIndex = 0;
+          else if (evt.key === "End") nextIndex = tabBtns.length - 1;
+          evt.preventDefault();
+          selectCardType(tabBtns[nextIndex].getAttribute("data-card"));
+          tabBtns[nextIndex].focus();
+        });
+      }
 
       function syncAgentVisibility() {
         agentExtraRow.classList.toggle("hidden", !hasAgentEl.checked);
@@ -1287,19 +1379,24 @@
       });
 
       function fallbackCopy(text) {
+        const active = document.activeElement;
         const ta = document.createElement("textarea");
         ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.setAttribute("aria-hidden", "true");
         ta.style.position = "fixed";
         ta.style.opacity = "0";
         document.body.appendChild(ta);
         ta.select();
+        let copied = false;
         try {
-          document.execCommand("copy");
-          showStatus("已复制到剪贴板（兼容模式）。");
+          copied = document.execCommand("copy") === true;
         } catch (err) {
-          showStatus("自动复制受限，请直接选中右侧卡片内容复制。");
+          copied = false;
         }
         document.body.removeChild(ta);
+        if (active && typeof active.focus === "function") active.focus();
+        showStatus(copied ? "已复制到剪贴板（兼容模式）。" : "自动复制受限，请直接选中右侧卡片内容复制。");
       }
 
       document.getElementById("btn-export").addEventListener("click", function () {

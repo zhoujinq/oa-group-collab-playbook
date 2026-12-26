@@ -190,3 +190,114 @@ test("Docs & SKILL Structure Integrity: all deliverables exist and meet required
     assert.ok(doc02.includes(`## 模板 ${i}：`), `doc02 missing 模板 ${i}`);
   }
 });
+
+test("Security: prototype keys cannot select card types or platforms", () => {
+  for (const key of ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"]) {
+    const byType = Engine.generateCard({ cardType: key, projectName: "原型键" });
+    assert.equal(byType.cardType, "charter", `cardType ${key} must fall back`);
+    assert.equal(typeof byType.cardLabel, "string");
+    assert.ok(byType.markdown.includes("【建群公约】原型键"));
+    assert.ok(byType.filename.startsWith("oa-charter-"));
+
+    const byPlatform = Engine.generateCard({ platform: key, projectName: "原型键", dri: "林远" });
+    assert.equal(byPlatform.platformKey, "feishu", `platform ${key} must fall back`);
+    assert.equal(byPlatform.platformLabel, "飞书");
+    assert.ok(!byPlatform.markdown.includes("undefined"));
+    assert.ok(byPlatform.markdown.includes("@林远"));
+  }
+});
+
+test("Security: HTML tags beyond script/img/svg and unclosed tags are defanged", () => {
+  const out = Engine.generateCard({
+    cardType: "handoff",
+    projectName: '<a href="javascript:alert(1)">链接</a><details open ontoggle=alert(1)>',
+    goal: "<img src=x onerror=alert(1)",
+    dod: "<iframe src=javascript:alert(1)"
+  });
+  assert.ok(!/<\s*a\b/i.test(out.markdown));
+  assert.ok(!/<\s*details\b/i.test(out.markdown));
+  assert.ok(!/<\s*img\b/i.test(out.markdown));
+  assert.ok(!/<\s*iframe\b/i.test(out.markdown));
+  assert.ok(!/javascript\s*:/i.test(out.markdown));
+  assert.ok(out.markdown.includes("链接"));
+});
+
+test("Security: plain comparisons are preserved while tags are removed", () => {
+  assert.equal(Engine.sanitizeText("比较 a < b 的情况"), "比较 a < b 的情况");
+  assert.equal(Engine.sanitizeText("响应 < 4 小时"), "响应 < 4 小时");
+  assert.equal(Engine.sanitizeText("x < y > z"), "x < y > z");
+});
+
+test("Security: dangerous URL schemes in SSOT are neutralized", () => {
+  const out = Engine.generateCard({ ssot: "javascript:alert(1)" });
+  assert.ok(!/javascript\s*:/i.test(out.markdown));
+  assert.ok(out.markdown.includes("[blocked-scheme]:"));
+  const data = Engine.generateCard({ ssot: "data:text/html,hi" });
+  assert.ok(!/\bdata\s*:/i.test(data.markdown));
+});
+
+test("Sanitize: unicode line separators, bidi overrides and CRLF", () => {
+  const cleaned = Engine.sanitizeText("a\u2028b\u2029c\u202Ed\u200Be\r\nf\rg");
+  assert.equal(cleaned, "a\nb\ncde\nf\ng");
+  const line = Engine.generateCard({ projectName: "前\u2028后" });
+  assert.equal(line.markdown.split("\n")[0], "📌 【建群公约】前 后");
+  assert.ok(Engine.sanitizeText("家族👨‍👩‍👧‍👦").includes("👨‍👩‍👧‍👦"));
+});
+
+test("Sanitize: non-finite numbers and plain objects do not leak NaN/Infinity/[object Object]", () => {
+  assert.equal(Engine.sanitizeText(NaN), "");
+  assert.equal(Engine.sanitizeText(Infinity), "");
+  assert.equal(Engine.sanitizeText({ a: 1 }), "");
+  const out = Engine.generateCard({ projectName: NaN, dri: Infinity, goal: { nested: true } });
+  assert.ok(!out.markdown.includes("NaN"));
+  assert.ok(!out.markdown.includes("Infinity"));
+  assert.ok(!out.markdown.includes("[object Object]"));
+  assert.ok(out.markdown.includes("<项目/专项名称>"));
+});
+
+test("Card Generator: string false does not enable the agent protocol", () => {
+  for (const value of ["false", "0", "no", "", 0, null]) {
+    const out = Engine.generateCard({ cardType: "charter", hasAgent: value, projectName: "人类群" });
+    assert.ok(!out.markdown.includes("silent_by_default"), `hasAgent=${JSON.stringify(value)} must stay off`);
+  }
+  for (const value of [true, "true", "1", 1]) {
+    const out = Engine.generateCard({ cardType: "charter", hasAgent: value, projectName: "混合群" });
+    assert.ok(out.markdown.includes("silent_by_default"), `hasAgent=${JSON.stringify(value)} must stay on`);
+  }
+});
+
+test("Export: fence-length backticks are escaped and filenames do not end with a hyphen", () => {
+  const out = Engine.generateCard({ cardType: "decision", decisions: "```js\nalert(1)\n```" });
+  assert.ok(!out.markdown.includes("```"));
+  assert.ok(out.markdown.includes("\\`\\`\\`"));
+
+  const named = Engine.generateCard({ projectName: "汉".repeat(31) + "😀tail" });
+  assert.ok(!named.filename.endsWith("-.md"), named.filename);
+  assert.match(named.filename, /^oa-charter-.+\.md$/);
+});
+
+test("Sanitize: truncation does not split a surrogate pair", () => {
+  const goal = "汉".repeat(299) + "😀";
+  const out = Engine.generateCard({ goal });
+  const line = out.markdown.split("\n").find((l) => l.includes("群目标"));
+  const last = line.charCodeAt(line.length - 1);
+  assert.ok(last < 0xD800 || last > 0xDBFF, "trailing high surrogate");
+  assert.ok(!line.includes("\uFFFD"));
+});
+
+test("Diagnosis: duplicate symptom ids are counted once", () => {
+  const once = Engine.diagnoseGroup(["no_ssot"]);
+  const dup = Engine.diagnoseGroup(["no_ssot", "no_ssot", "no_ssot"]);
+  assert.equal(dup.score, once.score);
+  assert.equal(dup.matchedCount, 1);
+});
+
+test("A11y markup: card tabs expose tablist keyboard contract", () => {
+  assert.match(html, /role="tablist"/);
+  assert.match(html, /id="tab-charter"[^>]*aria-controls="card-panel"/);
+  assert.match(html, /id="card-panel"[^>]*role="tabpanel"/);
+  assert.match(html, /ArrowRight/);
+  assert.match(html, /ArrowLeft/);
+  assert.match(html, /"Home"/);
+  assert.match(html, /"End"/);
+});

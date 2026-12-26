@@ -234,6 +234,83 @@ async function run() {
     assert.ok(!/<\s*script/i.test(xssCheck.preview));
     assert.ok(xssCheck.preview.includes("安全验收"));
 
+    // 4b. Keyboard tab navigation and copy fallback honesty
+    await cdp.eval(`document.getElementById('tab-charter').click(); document.getElementById('tab-charter').focus()`);
+    async function press(key) {
+      await cdp.eval(`document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: ${JSON.stringify(key)}, bubbles: true, cancelable: true }))`);
+    }
+    await press("ArrowRight");
+    const afterRight = await cdp.eval(`(() => ({ card: document.querySelector('.tab-btn.active').dataset.card, focus: document.activeElement.id, selected: document.getElementById('tab-handoff').getAttribute('aria-selected'), tabIndex: document.getElementById('tab-charter').tabIndex, panel: document.getElementById('card-panel').getAttribute('aria-labelledby'), preview: document.getElementById('card-preview').textContent }))()`);
+    assert.equal(afterRight.card, "handoff");
+    assert.equal(afterRight.focus, "tab-handoff");
+    assert.equal(afterRight.selected, "true");
+    assert.equal(afterRight.tabIndex, -1);
+    assert.equal(afterRight.panel, "tab-handoff");
+    assert.ok(afterRight.preview.includes("【任务交接卡】"));
+
+    await press("End");
+    const afterEnd = await cdp.eval(`document.querySelector('.tab-btn.active').dataset.card + "|" + document.activeElement.id`);
+    assert.equal(afterEnd, "escalation|tab-escalation");
+
+    await press("ArrowRight");
+    const afterWrap = await cdp.eval(`document.querySelector('.tab-btn.active').dataset.card`);
+    assert.equal(afterWrap, "charter");
+
+    await press("ArrowLeft");
+    const afterLeft = await cdp.eval(`document.querySelector('.tab-btn.active').dataset.card`);
+    assert.equal(afterLeft, "escalation");
+
+    await press("Home");
+    const afterHome = await cdp.eval(`document.querySelector('.tab-btn.active').dataset.card + "|" + document.activeElement.id`);
+    assert.equal(afterHome, "charter|tab-charter");
+
+    const copyFail = await cdp.eval(`(() => {
+      const btn = document.getElementById('btn-copy');
+      btn.focus();
+      const original = document.execCommand;
+      document.execCommand = () => false;
+      Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+      btn.click();
+      const status = document.getElementById('copy-status').textContent;
+      const focused = document.activeElement && document.activeElement.id;
+      document.execCommand = original;
+      return { status, focused };
+    })()`);
+    assert.match(copyFail.status, /自动复制受限/);
+    assert.equal(copyFail.focused, "btn-copy");
+
+    const copyOk = await cdp.eval(`(() => {
+      document.execCommand = () => true;
+      document.getElementById('btn-copy').click();
+      return document.getElementById('copy-status').textContent;
+    })()`);
+    assert.match(copyOk, /兼容模式/);
+
+    const injected = await cdp.eval(`(() => {
+      const inp = document.getElementById('f-ssot');
+      inp.value = '<a href="javascript:alert(1)">点我</a><details ontoggle=alert(1)>';
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      return { preview: document.getElementById('card-preview').textContent, anchors: document.querySelectorAll('#card-preview a, #card-preview details').length };
+    })()`);
+    assert.equal(injected.anchors, 0);
+    assert.ok(!/<\s*a/i.test(injected.preview));
+    assert.ok(!/javascript\s*:/i.test(injected.preview));
+
+    // 4c. Wide desktop viewport (1440x900)
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 1440, height: 900, deviceScaleFactor: 1, mobile: false
+    });
+    await new Promise((r) => setTimeout(r, 150));
+    const wideOverflow = await cdp.eval("document.documentElement.scrollWidth > document.documentElement.clientWidth + 1");
+    assert.equal(wideOverflow, false, "1440x900 layout must not overflow horizontally");
+
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 1280, height: 900, deviceScaleFactor: 1, mobile: false
+    });
+    await new Promise((r) => setTimeout(r, 150));
+    const midOverflow = await cdp.eval("document.documentElement.scrollWidth > document.documentElement.clientWidth + 1");
+    assert.equal(midOverflow, false, "1280x900 layout must not overflow horizontally");
+
     // 5. Mobile viewport check (390x844)
     await cdp.send("Emulation.setDeviceMetricsOverride", {
       width: 390, height: 844, deviceScaleFactor: 2, mobile: true
@@ -256,6 +333,8 @@ async function run() {
       desktopOverflow: false,
       mobileOverflow: false,
       tabsVerified: 4,
+      keyboardTabs: true,
+      copyFallbackHonest: true,
       xssSafe: true
     }));
   } finally {
