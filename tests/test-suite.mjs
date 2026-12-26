@@ -301,3 +301,58 @@ test("A11y markup: card tabs expose tablist keyboard contract", () => {
   assert.match(html, /"Home"/);
   assert.match(html, /"End"/);
 });
+
+test("Security: comparisons and app placeholders survive tag defanging", () => {
+  for (const text of [
+    "x<y && y>z",
+    "<YYYY-MM-DD HH:MM (UTC+8)>",
+    "<负责人>",
+    "<项目/专项名称>",
+    "a < b",
+    "<3",
+    "x < y > z",
+    "x<b && b>z"
+  ]) {
+    assert.equal(Engine.sanitizeText(text), text, `must preserve ${JSON.stringify(text)}`);
+  }
+  const card = Engine.generateCard({ deadline: "<YYYY-MM-DD HH:MM (UTC+8)>" });
+  assert.ok(card.markdown.includes("<YYYY-MM-DD HH:MM (UTC+8)>"));
+});
+
+test("Security: real HTML tags are defanged, including newlines inside attributes", () => {
+  for (const tag of [
+    '<a href="javascript:alert(1)">',
+    "<details open>",
+    "<div onclick=alert(1)>",
+    "<img src=x",
+    "<svg/onload=alert(1)>",
+    "</div>",
+    "<br/>"
+  ]) {
+    assert.equal(Engine.sanitizeText(tag), "[html-tag-removed]", `must defang ${JSON.stringify(tag)}`);
+  }
+  const svg = Engine.sanitizeText("<svg\nonload=alert(1)>");
+  assert.equal(svg, "[html-tag-removed]");
+  assert.ok(!svg.includes("onload=alert(1)>"));
+  assert.equal(Engine.sanitizeText("<img\nsrc=x\nonerror=alert(1)>"), "[html-tag-removed]");
+  // Unclosed tag without ">" only consumes to end of its own line
+  assert.equal(Engine.sanitizeText("<div\nnext line"), "[html-tag-removed]\nnext line");
+});
+
+test("Security: URL schemes split by tab/LF/CR are neutralized", () => {
+  const cases = [
+    "java\tscript:alert(1)",
+    "java\nscript:alert(1)",
+    "java\rscript:alert(1)",
+    "vb\tscript:msgbox(1)",
+    "da\tta:text/html,<script>alert(1)</script>",
+    "[x](java\tscript:alert(1))"
+  ];
+  for (const text of cases) {
+    const out = Engine.sanitizeText(text);
+    assert.ok(out.includes("[blocked-scheme]:"), `must neutralize ${JSON.stringify(text)} -> ${JSON.stringify(out)}`);
+    assert.ok(!/[a-z\t\r\n]+:/i.test(out.replace(/\[blocked-scheme\]:/g, "")), `scheme left in ${JSON.stringify(out)}`);
+  }
+  assert.equal(Engine.sanitizeText("[x](java\tscript:alert(1))"), "[x]([blocked-scheme]:alert(1))");
+  assert.equal(Engine.sanitizeText("metadata: keep"), "metadata: keep");
+});

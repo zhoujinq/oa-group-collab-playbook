@@ -293,7 +293,7 @@ async function run() {
       return { preview: document.getElementById('card-preview').textContent, anchors: document.querySelectorAll('#card-preview a, #card-preview details').length };
     })()`);
     assert.equal(injected.anchors, 0);
-    assert.ok(!/<\s*a/i.test(injected.preview));
+    assert.ok(!/<\s*a\b/i.test(injected.preview));
     assert.ok(!/javascript\s*:/i.test(injected.preview));
 
     // 4c. Wide desktop viewport (1440x900)
