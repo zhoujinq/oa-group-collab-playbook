@@ -895,6 +895,104 @@
         return str.slice(0, end);
       }
 
+
+      // Quote-aware extension: a ">" inside a closed quoted attribute value does not end the tag.
+      // Only a quote that follows "=" opens a value, and only a quote that actually closes counts,
+      // so an unterminated quote keeps the previous "stop at the first >" behaviour.
+      function quotedValueClose(str, from, gt) {
+        let prevSig = "";
+        let j = from;
+        while (j < gt) {
+          const ch = str[j];
+          if ((ch === '"' || ch === "'") && prevSig === "=") {
+            const close = str.indexOf(ch, j + 1);
+            if (close !== -1) {
+              if (gt < close) return close;
+              j = close + 1;
+              prevSig = ch;
+              continue;
+            }
+          }
+          if (!/\s/.test(ch)) prevSig = ch;
+          j++;
+        }
+        return -1;
+      }
+
+      function extendPastQuotedGt(str, from, end) {
+        if (end <= from || str[end - 1] !== ">") return end;
+        let gt = end - 1;
+        for (;;) {
+          const close = quotedValueClose(str, from, gt);
+          if (close === -1) return gt + 1;
+          let j = close + 1;
+          let prevSig = "";
+          let found = -1;
+          while (j < str.length) {
+            const ch = str[j];
+            if ((ch === '"' || ch === "'") && prevSig === "=") {
+              const c = str.indexOf(ch, j + 1);
+              if (c !== -1) {
+                j = c + 1;
+                prevSig = ch;
+                continue;
+              }
+            }
+            if (ch === ">") { found = j; break; }
+            if (!/\s/.test(ch)) prevSig = ch;
+            j++;
+          }
+          if (found === -1) {
+            // No later ">": the tag is unclosed, so stop at the next newline outside quotes.
+            j = close + 1;
+            prevSig = "";
+            while (j < str.length) {
+              const ch = str[j];
+              if ((ch === '"' || ch === "'") && prevSig === "=") {
+                const c = str.indexOf(ch, j + 1);
+                if (c !== -1) {
+                  j = c + 1;
+                  prevSig = ch;
+                  continue;
+                }
+              }
+              if (ch === "\n") return j;
+              if (!/\s/.test(ch)) prevSig = ch;
+              j++;
+            }
+            return str.length;
+          }
+          gt = found;
+        }
+      }
+
+      function defangTags(str, startRe, tailRe, replacement) {
+        let out = "";
+        let last = 0;
+        let mm;
+        startRe.lastIndex = 0;
+        while ((mm = startRe.exec(str))) {
+          const from = mm.index + mm[0].length;
+          let end;
+          if (tailRe) {
+            const t = tailRe.exec(str.slice(from));
+            if (!t) {
+              startRe.lastIndex = mm.index + 1;
+              continue;
+            }
+            end = from + t[0].length;
+          } else {
+            const gt = str.indexOf(">", from);
+            end = gt === -1 ? str.length : gt + 1;
+          }
+          end = extendPastQuotedGt(str, from, end);
+          out += str.slice(last, mm.index) + replacement;
+          last = end;
+          startRe.lastIndex = Math.max(end, mm.index + 1);
+        }
+        return out + str.slice(last);
+      }
+
       function sanitizeText(value, maxLen) {
         const limit = typeof maxLen === "number" && maxLen > 0 ? maxLen : 1000;
         let str = coerceText(value);
@@ -905,16 +1003,16 @@
         // Strip bidi overrides and invisible format chars that can spoof mentions (keep ZWJ for emoji)
         str = str.replace(/[\u061C\u200B\u200E\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g, "");
         // Defang HTML tags, including unclosed tags. Keep plain comparisons such as "a < b".
-        str = str.replace(/<\s*\/?\s*script\b[^>]*>?/gi, "[script-removed]");
+        str = defangTags(str, /<\s*\/?\s*script\b/gi, null, "[script-removed]");
         str = str.replace(/<!--[\s\S]*?(?:-->|$)/g, "[html-tag-removed]");
-        var htmlTagName = "(?:a|abbr|address|area|article|aside|audio|b|base|bdi|bdo|blockquote|body|br|button|canvas|caption|cite|code|col|colgroup|data|datalist|dd|del|details|dfn|dialog|div|dl|dt|em|embed|fieldset|figcaption|figure|footer|form|h1|h2|h3|h4|h5|h6|head|header|hgroup|hr|html|i|iframe|img|input|ins|kbd|label|legend|li|link|main|map|mark|menu|meta|meter|nav|noscript|object|ol|optgroup|option|output|p|param|picture|pre|progress|q|rp|rt|ruby|s|samp|script|search|section|select|slot|small|source|span|strong|style|sub|summary|sup|table|tbody|td|template|textarea|tfoot|th|thead|time|title|tr|track|u|ul|var|video|wbr|acronym|applet|basefont|bgsound|big|blink|center|content|dir|font|frame|frameset|image|isindex|keygen|listing|marquee|menuitem|multicol|nobr|noembed|noframes|plaintext|portal|rb|rtc|shadow|spacer|strike|tt|xmp|svg|animate|animatemotion|animatetransform|set|foreignobject|use|math|maction|menclose|merror|mfenced|mfrac|mi|mmultiscripts|mn|mo|mover|mpadded|mphantom|mroot|mrow|ms|mspace|msqrt|mstyle|msub|msubsup|msup|mtable|mtd|mtext|mtr|munder|munderover|semantics|annotation|xml|xss)";
+        var htmlTagName = "(?:a|abbr|address|area|article|aside|audio|b|base|bdi|bdo|blockquote|body|br|button|canvas|caption|cite|code|col|colgroup|data|datalist|dd|del|details|dfn|dialog|div|dl|dt|em|embed|fieldset|figcaption|figure|footer|form|h1|h2|h3|h4|h5|h6|head|header|hgroup|hr|html|i|iframe|img|input|ins|kbd|label|legend|li|link|main|map|mark|menu|meta|meter|nav|noscript|object|ol|optgroup|option|output|p|param|picture|pre|progress|q|rp|rt|ruby|s|samp|script|search|section|select|slot|small|source|span|strong|style|sub|summary|sup|table|tbody|td|template|textarea|tfoot|th|thead|time|title|tr|track|u|ul|var|video|wbr|acronym|applet|basefont|bgsound|big|blink|center|content|dir|font|frame|frameset|image|isindex|keygen|listing|marquee|menuitem|multicol|nobr|noembed|noframes|plaintext|portal|rb|rtc|shadow|spacer|strike|tt|xmp|svg|animate|animatemotion|animatetransform|set|foreignobject|use|math|maction|menclose|merror|mfenced|mfrac|mi|mmultiscripts|mn|mo|mover|mpadded|mphantom|mroot|mrow|ms|mspace|msqrt|mstyle|msub|msubsup|msup|mtable|mtd|mtext|mtr|munder|munderover|semantics|annotation|xml|xss|circle|clippath|defs|desc|ellipse|filter|g|line|lineargradient|marker|mask|metadata|mpath|path|pattern|polygon|polyline|radialgradient|rect|stop|switch|symbol|text|textpath|tspan|view|annotation-xml|maligngroup|malignmark|mglyph|mlabeledtr|mlongdiv|mscarries|mscarry|msgroup|msline|msrow|mstack|command|element|nextid)";
         // Known-tag tail, three cases:
         // A closed tag: ">", optional slash/space before ">", or attributes then ">" (attributes may span newlines)
         // B bare/unclosed tag followed only by whitespace or slashes up to end of line or input
         // C unclosed tag whose attributes include an assignment "=", stopping at newline or ">"
         // Prose such as "if a<b then" has neither ">" nor "=", so it is left unchanged.
         var htmlTagTail = "(?:[\\s/]*>|[\\s/]+(?:[a-zA-Z_:@][^>]*)?>|[\\s/]*(?=$|\\n)|[\\s/]+(?:[a-zA-Z_:@][^\\n>=]*=[^\\n>]*))";
-        str = str.replace(new RegExp("<\\/?" + htmlTagName + "(?![a-z0-9:-])" + htmlTagTail, "gi"), "[html-tag-removed]");
+        str = defangTags(str, new RegExp("<\\/?" + htmlTagName + "(?![a-z0-9:-])", "gi"), new RegExp("^" + htmlTagTail, "i"), "[html-tag-removed]");
         // Neutralize executable URL schemes that markdown renderers may turn into links
         str = str.replace(/\b(?:j[\t\r\n]*a[\t\r\n]*v[\t\r\n]*a[\t\r\n]*s[\t\r\n]*c[\t\r\n]*r[\t\r\n]*i[\t\r\n]*p[\t\r\n]*t|v[\t\r\n]*b[\t\r\n]*s[\t\r\n]*c[\t\r\n]*r[\t\r\n]*i[\t\r\n]*p[\t\r\n]*t|d[\t\r\n]*a[\t\r\n]*t[\t\r\n]*a)[\t\r\n\s]*:/gi, "[blocked-scheme]:");
         // Escape fence-length backtick runs so exported cards cannot open a code fence

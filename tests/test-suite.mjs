@@ -431,3 +431,59 @@ test("Security: tag defanging stays linear on long unclosed tails", () => {
     assert.ok(elapsed < 10, `defang took ${elapsed.toFixed(2)}ms for ${text.length} chars`);
   }
 });
+
+test("Security: '>' inside a closed quoted attribute does not end the tag early", () => {
+  const cases = [
+    '<div title="a>b" onclick=alert(1)>',
+    "<span title='x>y' onmouseover=alert(1)>",
+    '<img alt="1>2" src=x onerror=alert(1)>',
+    '<input value="a>b">',
+    "<div title='>'>",
+    '<div title = "a > b">',
+    '<div a="x>y" b=\'z>w\'>',
+    '<div a="x>y>z">',
+    '<div title="a>\nb">',
+    '<script title="a>b" src=x>'
+  ];
+  for (const tag of cases) {
+    assert.equal(Engine.sanitizeText(tag), tag.startsWith("<script") ? "[script-removed]" : "[html-tag-removed]", `must remove whole tag ${JSON.stringify(tag)}`);
+  }
+  // Unclosed tag whose quoted value contains ">" is removed through the end of its own line
+  assert.equal(Engine.sanitizeText('<div title="a>b"\nnext'), "[html-tag-removed]\nnext");
+  assert.equal(Engine.sanitizeText('<div title="a>b"'), "[html-tag-removed]");
+  // Attributes after the quoted ">" may continue on the next line, as other closed tags do
+  assert.equal(Engine.sanitizeText('<div title="a>b"\nonclick=alert(1)>tail'), "[html-tag-removed]tail");
+  assert.equal(Engine.sanitizeText('<script title="a>b"\nsrc=x>tail'), "[script-removed]tail");
+  // Text after the real closing ">" is kept
+  assert.equal(Engine.sanitizeText('<div title="a>b">保留正文'), "[html-tag-removed]保留正文");
+  // An unterminated quote keeps the old behaviour and does not swallow later prose
+  assert.equal(Engine.sanitizeText('<div title="未闭合引号> 后面的正文'), "[html-tag-removed] 后面的正文");
+  // Quotes not introduced by "=" are ordinary characters
+  assert.equal(Engine.sanitizeText("x<b && b>z"), "x<b && b>z");
+  const card = Engine.generateCard({ cardType: "handoff", dod: '<div title="a>b" onclick=alert(1)>交付' });
+  assert.ok(!card.markdown.includes("onclick"), card.markdown);
+});
+
+test("Security: remaining SVG and MathML element tags are defanged", () => {
+  for (const tag of [
+    "<circle onload=alert(1)>",
+    "<g onload=alert(1)>",
+    "<path d=x>",
+    "<rect onclick=alert(1)>",
+    "<text>内容</text>",
+    "<desc>x</desc>",
+    "<filter id=x>",
+    "<tspan onmouseover=alert(1)>",
+    '<annotation-xml encoding="text/html">',
+    "<mglyph>",
+    "<command onclick=alert(1)>"
+  ]) {
+    const out = Engine.sanitizeText(tag);
+    assert.ok(!/<\s*\/?\s*[a-z]/i.test(out), `tag left in ${JSON.stringify(tag)} -> ${JSON.stringify(out)}`);
+    assert.ok(out.includes("[html-tag-removed]"), `not defanged ${JSON.stringify(tag)}`);
+  }
+  assert.equal(Engine.sanitizeText("<svg><desc>x</desc></svg>"), "[html-tag-removed][html-tag-removed]x[html-tag-removed][html-tag-removed]");
+  // Comparison prose with these names is still preserved
+  assert.equal(Engine.sanitizeText("a<g && g>b"), "a<g && g>b");
+  assert.equal(Engine.sanitizeText("if a<text then"), "if a<text then");
+});
