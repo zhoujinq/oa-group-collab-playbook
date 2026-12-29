@@ -487,3 +487,70 @@ test("Security: remaining SVG and MathML element tags are defanged", () => {
   assert.equal(Engine.sanitizeText("a<g && g>b"), "a<g && g>b");
   assert.equal(Engine.sanitizeText("if a<text then"), "if a<text then");
 });
+
+test("Security: custom elements with assigned attributes are defanged without removing placeholders", () => {
+  for (const tag of [
+    "<custom-element onclick=alert(1)>",
+    "<CUSTOM-ELEMENT ONCLICK=alert(1)>",
+    "<custom-element/onclick=alert(1)>",
+    "<custom-element hidden\n onclick = alert(1)>",
+    '<custom-element title="a>b" onclick=alert(1)>',
+    "<my-widget id=x />",
+    "<custom-element onclick=alert(1)"
+  ]) {
+    assert.equal(Engine.sanitizeText(tag), "[html-tag-removed]", tag);
+  }
+  assert.equal(Engine.sanitizeText('<x-card title="a>b">正文</x-card>'), "[html-tag-removed]正文</x-card>");
+  for (const text of [
+    "<YYYY-MM-DD HH:MM (UTC+8)>",
+    "<YYYY-MM-DD>",
+    "<MM-DD HH:MM>",
+    "<user-name>",
+    "x<my-var and my-var>z",
+    "x<my-var && y>z",
+    "<custom-element>\n普通正文 key=value",
+    "<project-id> -> <repo-name>"
+  ]) {
+    assert.equal(Engine.sanitizeText(text), text, text);
+  }
+});
+
+test("Security: unusual first attributes do not preserve known HTML tags", () => {
+  for (const tag of [
+    "<img 1 onerror=alert(1) src=x>",
+    "<div 123 onclick=alert(1)>",
+    "<svg = onload=alert(1)>",
+    "<img 'x' onerror=alert(1)>",
+    "<div 1\nonclick=alert(1)>",
+    "<img 1 alt='a>b' onerror=alert(1)>",
+    "<img 1 onerror=alert(1)"
+  ]) {
+    assert.equal(Engine.sanitizeText(tag), "[html-tag-removed]", tag);
+  }
+  for (const text of [
+    "<b 2 小时内>",
+    "耗时<b 3 小时，且 > 1 小时",
+    "if x<i 3 then",
+    "x<b && b>z",
+    "<div 0>"
+  ]) {
+    assert.equal(Engine.sanitizeText(text), text, text);
+  }
+});
+
+test("Security: repeated unclosed tags and quoted attributes are sanitized in linear time", () => {
+  const cases = [
+    ["<div x".repeat(12000), "<div x".repeat(12000)],
+    ["<div b=x\n".repeat(12000), "[html-tag-removed]\n".repeat(12000).trim()],
+    ['<div x="a>b"\n'.repeat(8000), "[html-tag-removed]\n".repeat(8000).trim()],
+    ["<custom-element x".repeat(8000), "<custom-element x".repeat(8000)],
+    ["<div 1 x".repeat(8000) + ">", "<div 1 x".repeat(8000) + ">"]
+  ];
+  for (const [input, expected] of cases) {
+    const start = performance.now();
+    const out = Engine.sanitizeText(input, 1000000);
+    const elapsed = performance.now() - start;
+    assert.equal(out, expected);
+    assert.ok(elapsed < 500, 'sanitization took ' + elapsed.toFixed(1) + 'ms for ' + input.length + ' chars');
+  }
+});
