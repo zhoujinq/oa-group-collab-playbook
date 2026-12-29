@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import { baselineHtml, compareInputs, loadEngine } from "./differential-defang.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const INDEX_PATH = path.join(ROOT, "index.html");
@@ -568,15 +569,17 @@ test("Text preservation: bare comparisons at line endings remain unchanged", () 
   }
 });
 
-test("Text preservation: compound word-based comparisons remain unchanged", () => {
-  for (const text of [
-    "a<b and c>d",
-    "a<b or c>d",
-    "if a<b then x=1",
-    "x<a and y>z",
-    "a<b AND c>d"
-  ]) {
-    assert.equal(Engine.sanitizeText(text), text, JSON.stringify(text));
+// Complete elements and assignments are ambiguous, even when written like comparisons.
+test("Security: compound comparisons that resemble HTML tags use baseline defanging", () => {
+  const cases = [
+    ["a<b and c>d", "a[html-tag-removed]d"],
+    ["a<b or c>d", "a[html-tag-removed]d"],
+    ["if a<b then x=1", "if a[html-tag-removed]"],
+    ["x<a and y>z", "x[html-tag-removed]z"],
+    ["a<b AND c>d", "a[html-tag-removed]d"]
+  ];
+  for (const [input, expected] of cases) {
+    assert.equal(Engine.sanitizeText(input), expected, JSON.stringify(input));
   }
 });
 
@@ -588,6 +591,72 @@ test("Text preservation: comparisons do not prevent adjacent HTML tags from bein
   assert.equal(Engine.sanitizeText("text<b>bold</b>"), "text[html-tag-removed]bold[html-tag-removed]");
   assert.equal(Engine.sanitizeText("a<b onclick=run()>"), "a[html-tag-removed]");
   assert.equal(Engine.sanitizeText("a<b><div hidden>"), "a[html-tag-removed][html-tag-removed]");
-  assert.equal(Engine.sanitizeText("a<b and c>d <img src=x>"), "a<b and c>d [html-tag-removed]");
-  assert.equal(Engine.sanitizeText("if a<b then x=1 <div hidden>"), "if a<b then x=1 [html-tag-removed]");
+  assert.equal(Engine.sanitizeText("a<b and c>d <img src=x>"), "a[html-tag-removed]d [html-tag-removed]");
+  assert.equal(Engine.sanitizeText("if a<b then x=1 <div hidden>"), "if a[html-tag-removed]");
+  assert.equal(Engine.sanitizeText("<img src=x> a<b"), "[html-tag-removed] a<b");
+});
+
+const comparisonBypassCases = {
+  "punctuation before attribute names": [
+    "a<img and ,onclick=run()>",
+    "1<svg or .onload=run()>",
+    "x<details then ;ontoggle=run()>",
+    "a<img\n,onclick=run()>"
+  ],
+  "resource attributes outside the previous list": [
+    "a<img and srcset=x>",
+    "1<meta or http-equiv=refresh>",
+    "x<a then ping=x>"
+  ],
+  "boolean attributes and complete tags": [
+    "a<details and open>",
+    "1<div or hidden>",
+    "x<iframe then srcdoc>",
+    "a<SVG AND hidden>",
+    "a<math or hidden>"
+  ],
+  "quoted and slash-separated content": [
+    "a<img and title='>'>",
+    '1<svg or title="x>y" ,onload=run()>',
+    "x<div then hidden / >"
+  ],
+  "unfinished multiline tags": [
+    "a<img\n,onclick=run()",
+    "1<svg\nsrcset=x",
+    "x<div\n'unfinished",
+    "a<img\nhiddenonclick&#61;run()",
+    "a<div\nhidden &equals; x"
+  ],
+  "assignments after logical words": [
+    "1<div or .onclick=run()",
+    "if x<b then x=1"
+  ]
+};
+
+for (const [category, cases] of Object.entries(comparisonBypassCases)) {
+  test("Security regression: comparisons do not preserve " + category, () => {
+    const baseline = loadEngine(baselineHtml());
+    const failures = [];
+    for (const input of cases) {
+      const expected = baseline.sanitize(input);
+      assert.match(expected, /\[html-tag-removed\]/, JSON.stringify(input));
+      const actual = Engine.sanitizeText(input);
+      if (actual !== expected) failures.push({ input, actual, expected });
+    }
+    assert.deepEqual(failures, []);
+  });
+}
+
+test("Security: differential check removes every tag removed by baseline d2a6a27", () => {
+  const result = compareInputs(baselineHtml(), html);
+  assert.ok(result.total >= 50000, "differential corpus should be comprehensive");
+  assert.equal(result.regressions, 0, JSON.stringify(result.samples.slice(0, 10), null, 2));
+});
+
+test("Security: preserving unfinished comparisons remains linear", () => {
+  for (const input of ["a<b\n".repeat(20000), "a<b\n".repeat(20000) + "!", "a<b and c>d ".repeat(10000)]) {
+    const start = performance.now();
+    Engine.sanitizeText(input, 1000000);
+    assert.ok(performance.now() - start < 500);
+  }
 });

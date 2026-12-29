@@ -1,0 +1,268 @@
+<!-- Reference sanitizer extracted from d2a6a27. -->
+<script id="oa-engine">
+      function coerceText(value) {
+        if (value === null || value === undefined) return "";
+        const t = typeof value;
+        if (t === "string") return value;
+        if (t === "number") return Number.isFinite(value) ? String(value) : "";
+        if (t === "boolean" || t === "bigint") return String(value);
+        if (t === "object") {
+          try {
+            if (Array.isArray(value)) {
+              return value.map(coerceText).filter(Boolean).join(", ");
+            }
+            const tag = Object.prototype.toString.call(value);
+            if (tag === "[object Object]") {
+              if (Object.prototype.hasOwnProperty.call(value, "toString")) {
+                const s = value.toString();
+                return typeof s === "string" ? s : "";
+              }
+              const proto = Object.getPrototypeOf(value);
+              const ts = proto && proto.toString;
+              const inheritedNative = typeof ts === "function" && ts.name === "toString" && /\[native code\]/.test(Function.prototype.toString.call(ts));
+              if (!proto || inheritedNative) return "";
+            }
+            if (typeof value.toString === "function") {
+              const s = value.toString();
+              return typeof s === "string" && s !== "[object Object]" ? s : "";
+            }
+            return "";
+          } catch (err) {
+            return "";
+          }
+        }
+        return "";
+      }
+
+      function sliceSafe(str, limit) {
+        if (str.length <= limit) return str;
+        let end = limit;
+        const code = str.charCodeAt(end - 1);
+        if (code >= 0xD800 && code <= 0xDBFF) end -= 1;
+        return str.slice(0, end);
+      }
+
+
+      // Quote-aware extension: a ">" inside a closed quoted attribute value does not end the tag.
+      // Only a quote that follows "=" opens a value, and only a quote that actually closes counts,
+      // so an unterminated quote keeps the previous "stop at the first >" behaviour.
+      function quotedValueClose(str, from, gt) {
+        let prevSig = "";
+        let j = from;
+        while (j < gt) {
+          const ch = str[j];
+          if ((ch === '"' || ch === "'") && prevSig === "=") {
+            const close = str.indexOf(ch, j + 1);
+            if (close !== -1) {
+              if (gt < close) return close;
+              j = close + 1;
+              prevSig = ch;
+              continue;
+            }
+          }
+          if (!/\s/.test(ch)) prevSig = ch;
+          j++;
+        }
+        return -1;
+      }
+
+      function forwardSearch(str, ch) {
+        let lower = 0;
+        let cached = -2;
+        return function (pos) {
+          if (cached !== -2 && pos >= lower && (cached === -1 || pos <= cached)) return cached;
+          lower = pos;
+          cached = str.indexOf(ch, pos);
+          return cached;
+        };
+      }
+
+      // Remember scans that reach the end of the input so later unclosed tags can reuse them.
+      function scanOutsideQuotes(str, start, stopChar, cache) {
+        const key = stopChar === ">" ? "gt" : "nl";
+        let memo = cache[key];
+        let j = start;
+        let afterEquals = false;
+        let result = str.length;
+        let trail = cache.record ? [] : null;
+        while (j < str.length) {
+          const state = j * 2 + (afterEquals ? 1 : 0);
+          if (memo !== null && memo.has(state)) {
+            result = memo.get(state);
+            break;
+          }
+          if (trail !== null) trail.push(state);
+          const ch = str[j];
+          if ((ch === '"' || ch === "'") && afterEquals) {
+            const c = ch === '"' ? cache.doubleQuote(j + 1) : cache.singleQuote(j + 1);
+            if (c !== -1) {
+              j = c + 1;
+              afterEquals = false;
+              continue;
+            }
+          }
+          if (ch === stopChar) {
+            result = j;
+            break;
+          }
+          if (!/\s/.test(ch)) afterEquals = ch === "=";
+          j++;
+        }
+        if (trail !== null) {
+          if (memo === null) memo = cache[key] = new Map();
+          for (let k = 0; k < trail.length; k++) memo.set(trail[k], result);
+        } else if (result === str.length) {
+          cache.record = true;
+        }
+        return result;
+      }
+
+      function extendPastQuotedGt(str, from, end, cache) {
+        if (end <= from || str[end - 1] !== ">") return end;
+        let gt = end - 1;
+        for (;;) {
+          const close = quotedValueClose(str, from, gt);
+          if (close === -1) return gt + 1;
+          const found = scanOutsideQuotes(str, close + 1, ">", cache);
+          if (found === str.length) {
+            // No later ">": the tag is unclosed, so stop at the next newline outside quotes.
+            return scanOutsideQuotes(str, close + 1, "\n", cache);
+          }
+          gt = found;
+        }
+      }
+
+      function defangTags(str, startRe, tailMode, replacement) {
+        let out = "";
+        let last = 0;
+        let mm;
+        startRe.lastIndex = 0;
+        const nextGt = forwardSearch(str, ">");
+        const nextNewline = forwardSearch(str, "\n");
+        const nextEquals = forwardSearch(str, "=");
+        const cache = {
+          gt: null,
+          nl: null,
+          record: false,
+          doubleQuote: forwardSearch(str, '"'),
+          singleQuote: forwardSearch(str, "'")
+        };
+        let assignmentLimit = -1;
+        let lastAssignment = -1;
+
+        while ((mm = startRe.exec(str))) {
+          const from = mm.index + mm[0].length;
+          const gt = nextGt(from);
+          let end = -1;
+
+          if (!tailMode) {
+            end = gt === -1 ? str.length : gt + 1;
+          } else if (tailMode === "assigned") {
+            if (from < str.length && /[\s/]/.test(str[from])) {
+              const nl = gt === -1 ? nextNewline(from) : -1;
+              const limit = gt !== -1 ? gt : (nl !== -1 ? nl : str.length);
+              if (assignmentLimit !== limit) {
+                assignmentLimit = limit;
+                lastAssignment = -1;
+                // Remember the last assignment and the separator preceding its attribute name.
+                let sep = -1;
+                let nameStart = -1;
+                let pendingSep = -1;
+                for (let i = from; i < limit; i++) {
+                  const ch = str[i];
+                  if (ch === "=") {
+                    if (nameStart !== -1 && /^[a-zA-Z_:@0-9]/.test(str[nameStart])) {
+                      lastAssignment = sep;
+                    }
+                    sep = nameStart = pendingSep = -1;
+                  } else if (ch === "/" || /\s/.test(ch)) {
+                    if (nameStart !== -1 && ch !== "/") pendingSep = i;
+                    else {
+                      sep = i;
+                      nameStart = pendingSep = -1;
+                    }
+                  } else if (ch === '"' || ch === "'" || ch === "<" || ch === ">") {
+                    sep = nameStart = pendingSep = -1;
+                  } else if (nameStart === -1) {
+                    if (sep !== -1) nameStart = i;
+                  } else if (pendingSep !== -1) {
+                    sep = pendingSep;
+                    nameStart = i;
+                    pendingSep = -1;
+                  }
+                }
+              }
+              if (lastAssignment >= from) end = gt !== -1 ? gt + 1 : limit;
+            }
+          } else {
+            let q = from;
+            let lastNewline = -1;
+            while (q < str.length && (str[q] === "/" || /\s/.test(str[q]))) {
+              if (str[q] === "\n") lastNewline = q;
+              q++;
+            }
+            const attrStart = q > from && q < str.length && /^[a-z_:@]$/i.test(str[q]);
+            if (str[q] === ">") {
+              end = q + 1;
+            } else if (attrStart && gt !== -1) {
+              end = gt + 1;
+            } else if (q === str.length) {
+              end = q;
+            } else if (lastNewline !== -1) {
+              end = lastNewline;
+            } else if (attrStart) {
+              const eq = nextEquals(q);
+              const nl = nextNewline(q);
+              if (eq !== -1 && (nl === -1 || eq < nl)) end = nl === -1 ? str.length : nl;
+            }
+          }
+
+          if (end === -1) {
+            startRe.lastIndex = mm.index + 1;
+            continue;
+          }
+          end = extendPastQuotedGt(str, from, end, cache);
+          out += str.slice(last, mm.index) + replacement;
+          last = end;
+          startRe.lastIndex = Math.max(end, mm.index + 1);
+        }
+        return out + str.slice(last);
+      }
+
+      function sanitizeText(value, maxLen) {
+        const limit = typeof maxLen === "number" && maxLen > 0 ? maxLen : 1000;
+        let str = coerceText(value);
+        // Strip ASCII control characters except \n and \t, plus C1 controls
+        str = str.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, "");
+        // Normalize CRLF and Unicode line/paragraph separators -> LF
+        str = str.replace(/\r\n?/g, "\n").replace(/[\u2028\u2029]/g, "\n");
+        // Strip bidi overrides and invisible format chars that can spoof mentions (keep ZWJ for emoji)
+        str = str.replace(/[\u061C\u200B\u200E\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g, "");
+        // Defang HTML tags, including unclosed tags. Keep plain comparisons such as "a < b".
+        str = defangTags(str, /<\s*\/?\s*script\b/gi, null, "[script-removed]");
+        str = str.replace(/<!--[\s\S]*?(?:-->|$)/g, "[html-tag-removed]");
+        var htmlTagName = "(?:a|abbr|address|area|article|aside|audio|b|base|bdi|bdo|blockquote|body|br|button|canvas|caption|cite|code|col|colgroup|data|datalist|dd|del|details|dfn|dialog|div|dl|dt|em|embed|fieldset|figcaption|figure|footer|form|h1|h2|h3|h4|h5|h6|head|header|hgroup|hr|html|i|iframe|img|input|ins|kbd|label|legend|li|link|main|map|mark|menu|meta|meter|nav|noscript|object|ol|optgroup|option|output|p|param|picture|pre|progress|q|rp|rt|ruby|s|samp|script|search|section|select|slot|small|source|span|strong|style|sub|summary|sup|table|tbody|td|template|textarea|tfoot|th|thead|time|title|tr|track|u|ul|var|video|wbr|acronym|applet|basefont|bgsound|big|blink|center|content|dir|font|frame|frameset|image|isindex|keygen|listing|marquee|menuitem|multicol|nobr|noembed|noframes|plaintext|portal|rb|rtc|shadow|spacer|strike|tt|xmp|svg|animate|animatemotion|animatetransform|set|foreignobject|use|math|maction|menclose|merror|mfenced|mfrac|mi|mmultiscripts|mn|mo|mover|mpadded|mphantom|mroot|mrow|ms|mspace|msqrt|mstyle|msub|msubsup|msup|mtable|mtd|mtext|mtr|munder|munderover|semantics|annotation|xml|xss|circle|clippath|defs|desc|ellipse|filter|g|line|lineargradient|marker|mask|metadata|mpath|path|pattern|polygon|polyline|radialgradient|rect|stop|switch|symbol|text|textpath|tspan|view|annotation-xml|maligngroup|malignmark|mglyph|mlabeledtr|mlongdiv|mscarries|mscarry|msgroup|msline|msrow|mstack|command|element|nextid)";
+        // Known-tag tail, three cases:
+        // A closed tag: ">", optional slash/space before ">", or attributes then ">" (attributes may span newlines)
+        // B bare/unclosed tag followed only by whitespace or slashes up to end of line or input
+        // C unclosed tag whose attributes include an assignment "=", stopping at newline or ">"
+        // Prose such as "if a<b then" has neither ">" nor "=", so it is left unchanged.
+        const knownTagSource = "<\\/?" + htmlTagName + "(?![a-z0-9:-])";
+        str = defangTags(str, new RegExp(knownTagSource, "gi"), "known", "[html-tag-removed]");
+        // Additional rules require assigned attributes, preserving business placeholders.
+        str = defangTags(str, new RegExp(knownTagSource, "gi"), "assigned", "[html-tag-removed]");
+        str = defangTags(str, /<\/?(?=[a-z][a-z0-9_.]*-)[a-z][a-z0-9_.-]*(?![a-z0-9_:.-])/gi, "assigned", "[html-tag-removed]");
+        // Neutralize executable URL schemes that markdown renderers may turn into links
+        str = str.replace(/\b(?:j[\t\r\n]*a[\t\r\n]*v[\t\r\n]*a[\t\r\n]*s[\t\r\n]*c[\t\r\n]*r[\t\r\n]*i[\t\r\n]*p[\t\r\n]*t|v[\t\r\n]*b[\t\r\n]*s[\t\r\n]*c[\t\r\n]*r[\t\r\n]*i[\t\r\n]*p[\t\r\n]*t|d[\t\r\n]*a[\t\r\n]*t[\t\r\n]*a)[\t\r\n\s]*:/gi, "[blocked-scheme]:");
+        // Escape fence-length backtick runs so exported cards cannot open a code fence
+        str = str.replace(/`{3,}/g, function (run) { return run.split("").join("\\").replace(/^/, "\\"); });
+        str = str.trim();
+        if (str.length > limit) {
+          str = sliceSafe(str, limit);
+        }
+        return str;
+      }
+
+
+globalThis.OACollabEngine = { sanitizeText: sanitizeText };
+</script>
