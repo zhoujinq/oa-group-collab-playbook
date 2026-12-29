@@ -554,3 +554,40 @@ test("Security: repeated unclosed tags and quoted attributes are sanitized in li
     assert.ok(elapsed < 500, 'sanitization took ' + elapsed.toFixed(1) + 'ms for ' + input.length + ' chars');
   }
 });
+
+test("Text preservation: bare comparisons at line endings remain unchanged", () => {
+  for (const text of ["a<b", "x > 3", "1<i", "a<b\nnext line", "x<y && a<b", "a<b \t\nnext"]) {
+    assert.equal(Engine.sanitizeText(text), text, JSON.stringify(text));
+  }
+  for (const cardType of ["charter", "handoff", "decision", "escalation"]) {
+    const card = Engine.generateCard({ cardType, projectName: "a<b", goal: "a<b", deadline: "<YYYY-MM-DD HH:MM (UTC+8)>", ssot: "<user-name>" });
+    assert.ok(card.markdown.split("\n")[0].endsWith("a<b"), card.markdown);
+    assert.ok(card.markdown.includes("<YYYY-MM-DD HH:MM (UTC+8)>"));
+    assert.ok(card.markdown.includes("<user-name>"));
+    assert.ok(!card.markdown.includes("[html-tag-removed]"), card.markdown);
+  }
+});
+
+test("Text preservation: compound word-based comparisons remain unchanged", () => {
+  for (const text of [
+    "a<b and c>d",
+    "a<b or c>d",
+    "if a<b then x=1",
+    "x<a and y>z",
+    "a<b AND c>d"
+  ]) {
+    assert.equal(Engine.sanitizeText(text), text, JSON.stringify(text));
+  }
+});
+
+test("Text preservation: comparisons do not prevent adjacent HTML tags from being defanged", () => {
+  for (const tag of ["<b", "<div ", "</b>", "<b>", "<br/>"]) {
+    assert.equal(Engine.sanitizeText(tag), "[html-tag-removed]", tag);
+  }
+  assert.equal(Engine.sanitizeText("a</b>"), "a[html-tag-removed]");
+  assert.equal(Engine.sanitizeText("text<b>bold</b>"), "text[html-tag-removed]bold[html-tag-removed]");
+  assert.equal(Engine.sanitizeText("a<b onclick=run()>"), "a[html-tag-removed]");
+  assert.equal(Engine.sanitizeText("a<b><div hidden>"), "a[html-tag-removed][html-tag-removed]");
+  assert.equal(Engine.sanitizeText("a<b and c>d <img src=x>"), "a<b and c>d [html-tag-removed]");
+  assert.equal(Engine.sanitizeText("if a<b then x=1 <div hidden>"), "if a<b then x=1 [html-tag-removed]");
+});
