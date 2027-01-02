@@ -702,3 +702,22 @@ test("Security: data URLs remain neutralized, including split scheme letters", (
   assert.equal(Engine.sanitizeText("javascript:alert(1)"), "[blocked-scheme]:alert(1)");
   assert.equal(Engine.sanitizeText("metadata: keep"), "metadata: keep");
 });
+
+test("Security: Markdown entity and backslash encodings do not preserve data URLs", () => {
+  for (const text of [
+    "[x](data:text&#47;html&#44;hello)",
+    "[x](data:text&sol;html&#x2c;hello)",
+    "[x](data:&#116;ext/html&#44;hello)",
+    "[x](data:\\,hello)",
+    "[x](data:&#44;hello)",
+    "[x](data:&comma;hello)",
+    "[x](data:\\;base64,aGVsbG8=)",
+    "![x](data:image&#47;png&#59;base64,AAAA)",
+    "[x][r]\n\n[r]: data:text&#47;html&#44;hello",
+    "[x](data:text\\/html,hello)"
+  ]) {
+    const out = Engine.sanitizeText(text);
+    assert.ok(out.includes("[blocked-scheme]:"), `must neutralize ${JSON.stringify(text)} -> ${JSON.stringify(out)}`);
+  }
+  assert.equal(Engine.sanitizeText("Data: meet on Monday, then Tuesday"), "Data: meet on Monday, then Tuesday");
+});

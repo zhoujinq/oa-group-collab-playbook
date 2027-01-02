@@ -1100,6 +1100,27 @@
         return out + str.slice(last);
       }
 
+      function decodeMarkdownPrefix(value) {
+        // Inspect only. CommonMark decodes entities and backslash escapes in link destinations.
+        var text = String(value).replace(/\\([!-/:-@\\[-`{-~])/g, "$1");
+        text = text.replace(/&#(?:[xX]([0-9a-fA-F]{1,6})|([0-9]{1,7}));/g, function (_, hex, dec) {
+          var code = hex ? parseInt(hex, 16) : parseInt(dec, 10);
+          if (!code || code > 0x10FFFF) return "";
+          return String.fromCodePoint(code);
+        });
+        text = text.replace(/&(sol|comma|semi|colon|Tab|NewLine|nbsp);/gi, function (_, name) {
+          var key = name.toLowerCase();
+          if (key === "sol") return "/";
+          if (key === "comma") return ",";
+          if (key === "semi") return ";";
+          if (key === "colon") return ":";
+          if (key === "tab") return "\t";
+          if (key === "newline") return "\n";
+          return " ";
+        });
+        return text.replace(/[\t\r\n]/g, "");
+      }
+
       function sanitizeText(value, maxLen) {
         const limit = typeof maxLen === "number" && maxLen > 0 ? maxLen : 1000;
         let str = coerceText(value);
@@ -1128,8 +1149,8 @@
         // "data:" is also an ordinary label ("Data: 2026 annual report").
         // Neutralize it only when the following text looks like a data URL payload.
         str = str.replace(/\b(d[\t\r\n]*a[\t\r\n]*t[\t\r\n]*a)([\t\r\n\s]*:)([\t\r\n\s]*)/gi, function (match, scheme, colon, gap, offset, whole) {
-          var rest = whole.slice(offset + match.length);
-          if (/^(?:[,;]|(?:text|image|audio|video|application|font|model|message|multipart|example)(?:\/|%2f)[a-z0-9!#$&^_.+-]+)/i.test(rest)) {
+          var rest = decodeMarkdownPrefix(whole.slice(offset + match.length, offset + match.length + 512));
+          if (/^(?:[,;]|[a-z0-9!#$&^_.+-]+(?:\/|%2f)[a-z0-9!#$&^_.+-]+)/i.test(rest)) {
             return "[blocked-scheme]:" + gap;
           }
           return match;
