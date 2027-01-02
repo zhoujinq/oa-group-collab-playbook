@@ -1124,7 +1124,16 @@
         str = defangTags(str, new RegExp(knownTagSource, "gi"), "assigned", "[html-tag-removed]");
         str = defangTags(str, /<\/?(?=[a-z][a-z0-9_.]*-)[a-z][a-z0-9_.-]*(?![a-z0-9_:.-])/gi, "assigned", "[html-tag-removed]");
         // Neutralize executable URL schemes that markdown renderers may turn into links
-        str = str.replace(/\b(?:j[\t\r\n]*a[\t\r\n]*v[\t\r\n]*a[\t\r\n]*s[\t\r\n]*c[\t\r\n]*r[\t\r\n]*i[\t\r\n]*p[\t\r\n]*t|v[\t\r\n]*b[\t\r\n]*s[\t\r\n]*c[\t\r\n]*r[\t\r\n]*i[\t\r\n]*p[\t\r\n]*t|d[\t\r\n]*a[\t\r\n]*t[\t\r\n]*a)[\t\r\n\s]*:/gi, "[blocked-scheme]:");
+        str = str.replace(/\b(?:j[\t\r\n]*a[\t\r\n]*v[\t\r\n]*a[\t\r\n]*s[\t\r\n]*c[\t\r\n]*r[\t\r\n]*i[\t\r\n]*p[\t\r\n]*t|v[\t\r\n]*b[\t\r\n]*s[\t\r\n]*c[\t\r\n]*r[\t\r\n]*i[\t\r\n]*p[\t\r\n]*t)[\t\r\n\s]*:/gi, "[blocked-scheme]:");
+        // "data:" is also an ordinary label ("Data: 2026 annual report").
+        // Neutralize it only when the following text looks like a data URL payload.
+        str = str.replace(/\b(d[\t\r\n]*a[\t\r\n]*t[\t\r\n]*a)([\t\r\n\s]*:)([\t\r\n\s]*)/gi, function (match, scheme, colon, gap, offset, whole) {
+          var rest = whole.slice(offset + match.length);
+          if (/^(?:[,;]|(?:text|image|audio|video|application|font|model|message|multipart|example)(?:\/|%2f)[a-z0-9!#$&^_.+-]+)/i.test(rest)) {
+            return "[blocked-scheme]:" + gap;
+          }
+          return match;
+        });
         // Escape fence-length backtick runs so exported cards cannot open a code fence
         str = str.replace(/`{3,}/g, function (run) { return run.split("").join("\\").replace(/^/, "\\"); });
         str = str.trim();

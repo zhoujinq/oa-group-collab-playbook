@@ -660,3 +660,45 @@ test("Security: preserving unfinished comparisons remains linear", () => {
     assert.ok(performance.now() - start < 500);
   }
 });
+
+test("Text preservation: ordinary Data labels are not treated as data URLs", () => {
+  for (const text of [
+    "Data: 2026 annual report",
+    "Data: Q4 revenue",
+    "see data: later",
+    "Big Data: trends",
+    "Data:",
+    "Data:\n2026 annual report"
+  ]) {
+    assert.equal(Engine.sanitizeText(text), text, `must preserve ${JSON.stringify(text)}`);
+  }
+  const card = Engine.generateCard({ ssot: "Data: 2026 annual report" });
+  assert.ok(card.markdown.includes("Data: 2026 annual report"));
+  assert.ok(!card.markdown.includes("[blocked-scheme]:"));
+});
+
+test("Security: data URLs remain neutralized, including split scheme letters", () => {
+  for (const text of [
+    "data:text/html,hi",
+    "data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==",
+    "data:,hello",
+    "data:;base64,SGVsbG8=",
+    "data:image/png;base64,AAAA",
+    "[x](data:text/html,hi)",
+    "da\tta:text/html,x",
+    "data : text/html,hi",
+    "data: text/html,hi",
+    "DATA:TEXT/HTML,<script>alert(1)</script>",
+    "data:application/javascript,alert(1)",
+    "data:text/plain,hello",
+    "data:image/svg+xml,<svg onload=alert(1)>",
+    "data:\ntext/html,hi",
+    "data:text%2Fhtml,hi"
+  ]) {
+    const out = Engine.sanitizeText(text);
+    assert.ok(out.includes("[blocked-scheme]:"), `must neutralize ${JSON.stringify(text)} -> ${JSON.stringify(out)}`);
+    assert.ok(!/\bdata\s*:/i.test(out.replace(/\[blocked-scheme\]:/g, "")), `data scheme left in ${JSON.stringify(out)}`);
+  }
+  assert.equal(Engine.sanitizeText("javascript:alert(1)"), "[blocked-scheme]:alert(1)");
+  assert.equal(Engine.sanitizeText("metadata: keep"), "metadata: keep");
+});
